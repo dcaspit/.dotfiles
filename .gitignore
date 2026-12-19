@@ -1,0 +1,25 @@
+# Files that must not go into a public repo.
+.DS_Store
+.zshrc.local
+settings.local.json
+*.log
+.env
+.env.*
+node_modules/
+
+# App state that a tool can write next to a tracked config file.
+home/.config/nvim/.claude/
+home/.config/zed/prompts/
+home/.config/tmux/plugins/
+home/.pi/agent/*
+!home/.pi/agent/AGENTS.md
+!home/.pi/agent/package.json
+!home/.pi/agent/package-lock.json
+!home/.pi/agent/extensions/
+!home/.pi/agent/extensions/**
+!home/.pi/agent/themes/
+!home/.pi/agent/themes/**
+!home/.pi/agent/skills/
+home/.pi/agent/skills/*
+!home/.pi/agent/skills/orchestrate-agents/
+!home/.pi/agent/skills/orchestrate-agents/**

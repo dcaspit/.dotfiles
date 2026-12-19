@@ -1,0 +1,15 @@
+# Shared git settings. The source is ~/.dotfiles/home/.config/git/config.
+# Identity and credentials stay in ~/.gitconfig. Git reads that file after this
+# one, and `git config --global` writes to it, so this file stays clean.
+
+[filter "lfs"]
+	clean = git-lfs clean -- %f
+	smudge = git-lfs smudge -- %f
+	process = git-lfs filter-process
+	required = true
+[push]
+	autoSetupRemote = true
+[pull]
+	rebase = false
+[init]
+	defaultBranch = main

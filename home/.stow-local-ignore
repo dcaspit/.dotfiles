@@ -1,0 +1,6 @@
+# Paths that stow must not link into ~. These are Perl regular expressions.
+# This file replaces the default ignore list of stow.
+\.stow-local-ignore
+\.DS_Store
+\.git
+node_modules

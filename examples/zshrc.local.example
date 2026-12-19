@@ -1,0 +1,11 @@
+# ~/.zshrc.local: values for this machine only. Git does not track this file.
+# ~/.zshrc reads it after oh-my-zsh and nvm, and before its PATH lines.
+
+# Secrets
+# export SOME_API_TOKEN="..."
+
+# Project variables
+# export APP_VARIANT=staging
+
+# Scripts of one employer or one project
+# source "$HOME/work/project/scripts/env.sh" 2>/dev/null || true

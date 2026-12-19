@@ -1,0 +1,9 @@
+# pi packages. `dot install` runs `pi install` for each line that pi does not have.
+npm:pi-web-access
+npm:@pi-stef/atlassian
+npm:pi-paster
+npm:agent-ste
+npm:pi-split-view
+npm:pi-claude-subscription-connector
+npm:pi-background
+npm:pi-polish

@@ -1,0 +1,195 @@
+#!/usr/bin/env bash
+# dot: install, link, and check this dotfiles repo on a Mac.
+# It works with /bin/bash 3.2, which each Mac has.
+set -euo pipefail
+
+REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+SRC="$REPO/home"
+# An optional private repo with files that a public repo must not show.
+# It can hold a Brewfile with the tools of one employer.
+PRIVATE="${DOTFILES_PRIVATE:-$HOME/.dotfiles-private}"
+
+info() { printf '  %s\n' "$*"; }
+ok()   { printf '✓ %s\n' "$*"; }
+warn() { printf '⚠ %s\n' "$*" >&2; }
+fail() { printf '✗ %s\n' "$*" >&2; }
+die()  { fail "$*"; exit 1; }
+has()  { command -v "$1" >/dev/null 2>&1; }
+
+usage() {
+  cat <<'EOF'
+Usage: dot COMMAND
+
+  install        Do all steps on a new Mac: packages, links, pi packages, checks.
+  link           Link each file in home/ into ~. Existing files go to a backup.
+  add PATH...    Move a file or a directory from ~ into the repo, then link it.
+  doctor         Check the links, the packages, and the tools.
+  help           Show this text.
+EOF
+}
+
+# Print each file in home/ as a path relative to ~.
+tracked_files() {
+  (cd "$SRC" && find . -name node_modules -prune -o \( -type f -o -type l \) \
+    ! -name .DS_Store ! -name .stow-local-ignore -print | sed 's|^\./||' | sort)
+}
+
+cmd_link() {
+  has stow || die "stow is not installed. Run: brew install stow"
+  local backup moved=0 rel target
+  backup="$HOME/.dotfiles-backup/$(date +%Y%m%d-%H%M%S)"
+  while IFS= read -r rel; do
+    target="$HOME/$rel"
+    if [ -e "$target" ] || [ -L "$target" ]; then
+      # A path that is the repo file already is correct.
+      if [ "$target" -ef "$SRC/$rel" ]; then continue; fi
+      mkdir -p "$backup/$(dirname "$rel")"
+      mv "$target" "$backup/$rel"
+      moved=$((moved + 1))
+    fi
+  done < <(tracked_files)
+  [ "$moved" -eq 0 ] || info "Moved $moved existing files to $backup"
+  # --no-folding: each file is a link and each directory is a real directory.
+  # A tool that writes a new file next to a config file does not write into the repo.
+  stow --dir "$REPO" --target "$HOME" --no-folding --restow home
+  ok "Linked home/ into $HOME"
+}
+
+cmd_add() {
+  [ "$#" -gt 0 ] || die "Usage: dot add PATH..."
+  local path abs rel dest
+  for path in "$@"; do
+    [ -e "$path" ] || die "Not found: $path"
+    [ ! -L "$path" ] || die "This path is a link already: $path"
+    abs="$(cd "$(dirname "$path")" && pwd)/$(basename "$path")"
+    case "$abs" in
+      "$HOME"/*) rel="${abs#"$HOME"/}" ;;
+      *) die "The path must be in $HOME: $abs" ;;
+    esac
+    dest="$SRC/$rel"
+    [ ! -e "$dest" ] || die "The repo has this path already: home/$rel"
+    mkdir -p "$(dirname "$dest")"
+    mv "$abs" "$dest"
+    ok "Moved ~/$rel into the repo"
+  done
+  cmd_link
+  warn "Examine the new files for secrets before you commit them."
+}
+
+# Exit 0 when pi has the package $1.
+pi_has_package() {
+  pi list 2>/dev/null | grep -Fqx "  $1"
+}
+
+install_pi_packages() {
+  has pi || { warn "pi is not installed. Install it, then run: dot install"; return 0; }
+  local package
+  while IFS= read -r package; do
+    case "$package" in ''|'#'*) continue ;; esac
+    if pi_has_package "$package"; then continue; fi
+    info "pi install $package"
+    pi install "$package" </dev/null || warn "pi could not install $package"
+  done < "$REPO/pi-packages.txt"
+  ok "pi packages"
+}
+
+# The extensions in ~ are links. Node resolves an import from the real file, so
+# node_modules must be in the repo, next to the real files. Git and stow ignore it.
+install_pi_extension_deps() {
+  local dir="$SRC/.pi/agent"
+  [ -f "$dir/package-lock.json" ] || return 0
+  has npm || { warn "npm is not installed. The pi extensions need their dependencies."; return 0; }
+  if [ -d "$dir/node_modules" ] && [ ! "$dir/package-lock.json" -nt "$dir/node_modules" ]; then
+    ok "pi extension dependencies"
+    return 0
+  fi
+  info "Installing the dependencies of the pi extensions"
+  if (cd "$dir" && npm ci --no-audit --no-fund </dev/null >/dev/null); then
+    touch "$dir/node_modules"
+    ok "pi extension dependencies"
+  else
+    warn "npm ci failed in $dir"
+  fi
+}
+
+cmd_install() {
+  [ "$(uname)" = Darwin ] || die "This repo supports macOS only."
+  if ! has brew; then
+    fail "Homebrew is not installed. Install it from https://brew.sh, then run this command again."
+    exit 1
+  fi
+  info "Installing the packages in the Brewfile"
+  brew bundle --file "$REPO/Brewfile" --no-upgrade || warn "Some packages did not install."
+  if [ -f "$PRIVATE/Brewfile" ]; then
+    info "Installing the packages in the private Brewfile"
+    brew bundle --file "$PRIVATE/Brewfile" --no-upgrade || warn "Some private packages did not install."
+  else
+    info "No private overlay at $PRIVATE. This is optional."
+  fi
+  cmd_link
+  if [ ! -f "$HOME/.zshrc.local" ]; then
+    cp "$REPO/examples/zshrc.local.example" "$HOME/.zshrc.local"
+    info "Made ~/.zshrc.local from the example. Put your secrets there."
+  fi
+  install_pi_extension_deps
+  install_pi_packages
+  cmd_doctor || true
+}
+
+cmd_doctor() {
+  local problems=0 total=0 bad=0 rel package tool
+  if [ "$(uname)" = Darwin ]; then ok "macOS"; else fail "Not macOS"; problems=$((problems + 1)); fi
+  for tool in brew stow git zsh; do
+    if has "$tool"; then ok "$tool is installed"; else fail "$tool is not installed"; problems=$((problems + 1)); fi
+  done
+
+  while IFS= read -r rel; do
+    total=$((total + 1))
+    if [ ! -L "$HOME/$rel" ] || [ ! "$HOME/$rel" -ef "$SRC/$rel" ]; then
+      bad=$((bad + 1))
+      fail "Not linked: ~/$rel"
+    fi
+  done < <(tracked_files)
+  if [ "$bad" -eq 0 ]; then ok "All $total files are linked"; else
+    fail "$bad of $total files are not linked. Run: dot link"; problems=$((problems + 1))
+  fi
+
+  if has brew; then
+    if brew bundle check --file "$REPO/Brewfile" --no-upgrade >/dev/null 2>&1; then ok "All Brewfile packages are installed"
+    else warn "Some Brewfile packages are not installed. Run: brew bundle --file $REPO/Brewfile"; fi
+    if [ -f "$PRIVATE/Brewfile" ]; then
+      if brew bundle check --file "$PRIVATE/Brewfile" --no-upgrade >/dev/null 2>&1; then ok "All private Brewfile packages are installed"
+      else warn "Some private Brewfile packages are not installed. Run: brew bundle --file $PRIVATE/Brewfile"; fi
+    else
+      info "No private overlay at $PRIVATE. This is optional."
+    fi
+  fi
+  if [ -d "$HOME/.oh-my-zsh" ]; then ok "oh-my-zsh is installed"; else warn "oh-my-zsh is not installed. See https://ohmyz.sh"; fi
+  if [ -d "$HOME/.config/tmux/plugins/tpm" ]; then ok "tmux plugin manager is installed"; else
+    warn "tmux plugin manager is not installed. See https://github.com/tmux-plugins/tpm"; fi
+  if [ -n "$(git config --global user.email 2>/dev/null)" ]; then ok "git identity is set"; else
+    warn "git has no identity. Run: git config --global user.name NAME; git config --global user.email EMAIL"; fi
+  if [ -f "$HOME/.zshrc.local" ]; then ok "~/.zshrc.local exists"; else warn "~/.zshrc.local does not exist. Copy examples/zshrc.local.example"; fi
+  if has pi; then
+    while IFS= read -r package; do
+      case "$package" in ''|'#'*) continue ;; esac
+      pi_has_package "$package" || warn "pi package is not installed: $package"
+    done < "$REPO/pi-packages.txt"
+    ok "pi is installed"
+    if [ -d "$SRC/.pi/agent/node_modules" ]; then ok "pi extension dependencies are installed"; else
+      fail "pi extension dependencies are not installed. Run: dot install"; problems=$((problems + 1)); fi
+  else
+    warn "pi is not installed"
+  fi
+
+  [ "$problems" -eq 0 ]
+}
+
+case "${1:-help}" in
+  install) shift; cmd_install "$@" ;;
+  link)    shift; cmd_link "$@" ;;
+  add)     shift; cmd_add "$@" ;;
+  doctor)  shift; cmd_doctor "$@" ;;
+  help|-h|--help) usage ;;
+  *) usage >&2; exit 2 ;;
+esac

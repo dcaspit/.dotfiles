@@ -1,0 +1,20 @@
+#!/bin/sh
+# heavy: run one heavy command at a time on this machine.
+# Each caller waits for the same lock file, so two heavy commands do not overlap.
+# Usage: heavy COMMAND [ARGS...]
+# Example: heavy npx jest --maxWorkers=6
+# Set HEAVY_LOCK to use a different lock file.
+
+if [ "$#" -eq 0 ]; then
+  echo "usage: heavy COMMAND [ARGS...]" >&2
+  exit 64
+fi
+
+lock="${HEAVY_LOCK:-/tmp/heavy.lock}"
+
+# -k keeps the lock file. A removed lock file lets two callers hold a lock.
+if ! /usr/bin/lockf -k -s -t 0 "$lock" true 2>/dev/null; then
+  echo "heavy: a different heavy command runs now. This command waits for the lock: $lock" >&2
+fi
+
+exec /usr/bin/lockf -k "$lock" "$@"
